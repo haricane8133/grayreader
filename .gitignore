@@ -1,0 +1,14 @@
+# PlatformIO
+.pio/
+
+# Build artifacts
+build/
+
+# IDE / editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
