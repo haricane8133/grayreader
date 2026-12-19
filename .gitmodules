@@ -1,0 +1,4 @@
+[submodule "firmware/CrossInk"]
+	path = firmware/CrossInk
+	url = https://github.com/haricane8133/CrossInk.git
+	branch = grayreader
