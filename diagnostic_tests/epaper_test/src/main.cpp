@@ -14,7 +14,7 @@ static constexpr int SPI_MOSI = 9;   // D10 (shared with SD MOSI)
 static constexpr int EPD_CS   = 38;  // D11
 static constexpr int EPD_DC   = 39;  // D12
 static constexpr int EPD_RST  = 40;  // D13
-static constexpr int EPD_BUSY = 41;  // D14
+static constexpr int EPD_BUSY = 44;  // D7 (GPIO41/D14 pad damaged)
 
 // SD card CS (must stay HIGH while testing ePaper)
 static constexpr int SD_CS    = 42;  // D15
@@ -77,7 +77,7 @@ static void drawTestPattern() {
     display.printf("SPI  SCK=D8(GPIO%d) MISO=D9(GPIO%d) MOSI=D10(GPIO%d)",
                    SPI_SCK, SPI_MISO, SPI_MOSI);
     display.setCursor(40, 344);
-    display.printf("EPD  CS=D11(GPIO%d) DC=D12(GPIO%d) RST=D13(GPIO%d) BUSY=D14(GPIO%d)",
+    display.printf("EPD  CS=D11(GPIO%d) DC=D12(GPIO%d) RST=D13(GPIO%d) BUSY=D7(GPIO%d)",
                    EPD_CS, EPD_DC, EPD_RST, EPD_BUSY);
     display.setCursor(40, 374);
     display.printf("SD   CS=D15(GPIO%d) [held HIGH]", SD_CS);

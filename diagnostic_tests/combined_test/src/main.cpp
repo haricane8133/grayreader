@@ -1,4 +1,7 @@
 #include <Arduino.h>
+#include <atomic>
+#include <cstdlib>
+#include <cstring>
 #include <SPI.h>
 #include <SD.h>
 #include <FS.h>
@@ -16,13 +19,10 @@ static constexpr uint8_t SPI_MOSI = 9;   // D10 (shared: ePaper SDI + SD MOSI)
 static constexpr uint8_t EPD_CS   = 38;  // D11
 static constexpr uint8_t EPD_DC   = 39;  // D12
 static constexpr uint8_t EPD_RST  = 40;  // D13
-static constexpr uint8_t EPD_BUSY = 41;  // D14
+static constexpr uint8_t EPD_BUSY = 44;  // D7 (GPIO41/D14 pad damaged)
 
 // SD card CS
 static constexpr uint8_t SD_CS    = 42;  // D15
-
-// Onboard battery voltage divider ADC
-static constexpr uint8_t BAT_ADC  = 10;  // D16
 
 static constexpr char DIAG_FILE[] = "/_combined_diag.txt";
 static constexpr uint32_t DEBOUNCE_MS = 25;
@@ -66,7 +66,6 @@ struct DiagState {
   int spiStressPasses = 0;
   int spiStressTotal = 0;
 
-  uint32_t batPinMv = 0;
   uint32_t epdRefreshCount = 0;
   String lastAction = "Boot diagnostic";
   String lastButton = "None";
@@ -94,15 +93,6 @@ static void beginSdTransaction() {
 
 static void beginEpdTransaction() {
   digitalWrite(SD_CS, HIGH);
-}
-
-static uint32_t readBatteryPinMv() {
-  uint32_t sum = 0;
-  for (int i = 0; i < 8; ++i) {
-    sum += analogReadMilliVolts(BAT_ADC);
-    delay(2);
-  }
-  return sum / 8;
 }
 
 static bool sdReadWriteCheck(uint32_t cycleTag) {
@@ -222,7 +212,6 @@ static bool mountAndScanSd() {
 }
 
 static void drawDashboard(const char* bannerNote = nullptr) {
-  state.batPinMv = readBatteryPinMv();
   const int16_t w = display.width();
   const int16_t h = display.height();
 
@@ -285,11 +274,11 @@ static void drawDashboard(const char* bannerNote = nullptr) {
                    state.spiStressTotal == 0 ? "NOT RUN" : (state.spiStressOk ? "PASS" : "FAIL"),
                    state.spiStressPasses, state.spiStressTotal);
 
-    // Battery & ePaper summary
+    // ePaper summary
     y += 38;
     display.setFont(&FreeMonoBold12pt7b);
     display.setCursor(colX, y);
-    display.print("2. EPAPER & BATTERY ADC");
+    display.print("2. EPAPER");
     display.setFont(&FreeMonoBold9pt7b);
     y += 28;
     display.setCursor(colX, y);
@@ -299,9 +288,7 @@ static void drawDashboard(const char* bannerNote = nullptr) {
     display.printf("CS Pins : EPD=D11(38) SD=D15(42)");
     y += 24;
     display.setCursor(colX, y);
-    display.printf("D16 ADC : %lu mV (est Vbat ~%.2f V)",
-                   static_cast<unsigned long>(state.batPinMv),
-                   (state.batPinMv * 2.0f) / 1000.0f);
+    display.print("Battery level: not wired");
 
     // Right column: SD Root Directory Listing
     int16_t rightX = 485;
@@ -376,14 +363,13 @@ static void drawDashboard(const char* bannerNote = nullptr) {
     display.setTextColor(GxEPD_BLACK);
     display.setFont(&FreeMonoBold9pt7b);
     display.setCursor(24, h - 32);
-    display.print("Serial: [r] dashboard  [s] stress  [p] pattern  [c] clear  [b] black");
+    display.print("Serial: [r] dashboard [s] stress [p] pattern [f] differential [n] noise");
   } while (display.nextPage());
 
   display.hibernate();
   selectDeviceNone();
   state.epdRefreshCount++;
-  Serial.printf("[EPD] Dashboard complete (hibernated). D16 ADC=%lu mV\n",
-                static_cast<unsigned long>(state.batPinMv));
+  Serial.println("[EPD] Dashboard complete (hibernated).");
 }
 
 static void drawPattern() {
@@ -444,6 +430,201 @@ static void fillScreenColor(uint16_t color, const char* label) {
   selectDeviceNone();
   state.epdRefreshCount++;
   Serial.printf("[EPD] Fill %s complete.\n", label);
+}
+
+struct NoiseStats {
+  uint32_t transitions = 0;
+  uint32_t presses = 0;
+  uint32_t longestLowMs = 0;
+  uint32_t lowSince = 0;
+  bool low = false;
+  bool counted = false;
+};
+
+struct NoiseProbe {
+  std::atomic<bool> stop{false};
+  TaskHandle_t owner = nullptr;
+  NoiseStats stats[NUM_BUTTONS];
+};
+
+static void sampleNoise(void* arg) {
+  auto& probe = *static_cast<NoiseProbe*>(arg);
+  while (!probe.stop.load()) {
+    const uint32_t now = millis();
+    for (size_t i = 0; i < NUM_BUTTONS; ++i) {
+      auto& key = probe.stats[i];
+      const bool low = digitalRead(buttons[i].gpio) == LOW;
+      if (low != key.low) {
+        ++key.transitions;
+        if (low) {
+          key.lowSince = now;
+          key.counted = false;
+        } else {
+          // The release can be the first sample beyond the debounce threshold.
+          const uint32_t age = now - key.lowSince;
+          key.longestLowMs = max(key.longestLowMs, age);
+          if (!key.counted && age >= DEBOUNCE_MS) ++key.presses;
+        }
+        key.low = low;
+      }
+      if (low) {
+        const uint32_t age = now - key.lowSince;
+        key.longestLowMs = max(key.longestLowMs, age);
+        if (!key.counted && age >= DEBOUNCE_MS) {
+          ++key.presses;
+          key.counted = true;
+        }
+      }
+    }
+    vTaskDelay(1);
+  }
+  xTaskNotifyGive(probe.owner);
+  vTaskDelete(nullptr);
+}
+
+static bool watchNoise(const char* phase, void (*activity)()) {
+  Serial.printf("[NOISE] Starting %s; leave all buttons untouched\n", phase);
+  NoiseProbe probe;
+  probe.owner = xTaskGetCurrentTaskHandle();
+  if (xTaskCreate(sampleNoise, "noise-probe", 2048, &probe, 2, nullptr) != pdPASS) {
+    Serial.println("[NOISE] Cannot start the sampler");
+    return false;
+  }
+  activity();
+  probe.stop.store(true);
+  ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+  for (size_t i = 0; i < NUM_BUTTONS; ++i) {
+    const auto& key = probe.stats[i];
+    Serial.printf("[NOISE] %s %s/GPIO%u edges=%lu presses25ms=%lu longestLow=%lums\n", phase, buttons[i].label,
+                  buttons[i].gpio, static_cast<unsigned long>(key.transitions), static_cast<unsigned long>(key.presses),
+                  static_cast<unsigned long>(key.longestLowMs));
+  }
+  return true;
+}
+
+static bool readNoiseSector() {
+  static uint8_t sector[512];
+  beginSdTransaction();
+  return SD.readRAW(sector, 0);  // exercise the shared SPI lines without writing to the card
+}
+
+static void runInputNoiseTest() {
+  Serial.println("[NOISE] Do not touch the buttons until all four phases finish.");
+  if (!watchNoise("idle", [] { delay(10000); })) return;
+  if (state.sdMounted) {
+    if (!watchNoise("sd-only", [] {
+          unsigned failures = 0;
+          for (unsigned i = 0; i < 100; ++i) {
+            failures += !readNoiseSector();
+            delay(100);
+          }
+          Serial.printf("[NOISE] SD-only: %u/100 reads failed\n", failures);
+        })) return;
+  } else {
+    Serial.println("[NOISE] SD card not mounted; skipping SD phases");
+  }
+  if (!watchNoise("display-only", [] {
+        for (unsigned i = 0; i < 6; ++i) {
+          fillScreenColor(i % 2 ? GxEPD_WHITE : GxEPD_BLACK, i % 2 ? "WHITE" : "BLACK");
+          delay(250);
+        }
+      })) return;
+  if (state.sdMounted && !watchNoise("interleaved", [] {
+        unsigned failures = 0;
+        for (unsigned i = 0; i < 6; ++i) {
+          for (unsigned r = 0; r < 10; ++r) failures += !readNoiseSector();
+          fillScreenColor(i % 2 ? GxEPD_WHITE : GxEPD_BLACK, i % 2 ? "WHITE" : "BLACK");
+          delay(250);
+        }
+        Serial.printf("[NOISE] Interleaved: %u/60 reads failed\n", failures);
+      })) return;
+  // The ordinary handler was stopped during the measurements; don't act on
+  // levels that carried over from the diagnostic phases.
+  for (auto& button : buttons) {
+    button.lastRaw = button.stable = digitalRead(button.gpio);
+    button.lastChangeMs = millis();
+  }
+  Serial.println("[NOISE] Done. Send r to restore the dashboard.");
+}
+
+// Native 1bpp frames: a fixed border/corner mark exposes shifts and changes to
+// unchanged ink. Alternating line groups and swapped solid patches test both
+// black-to-white erasure and white-to-black drawing.
+static void makeRefreshFrame(uint8_t* frame, bool alternate) {
+  constexpr size_t stride = GxEPD2_576_GDEH0576T81::WIDTH / 8;
+  constexpr size_t height = GxEPD2_576_GDEH0576T81::HEIGHT;
+  memset(frame, 0xFF, stride * height);
+  for (size_t y = 24; y < height - 24; ++y) {
+    uint8_t* row = frame + y * stride;
+    row[3] = row[stride - 4] = 0;
+    if (y == 24 || y == height - 25) memset(row + 3, 0, stride - 6);
+    if (y >= 40 && y < 64) memset(row + 5, 0, 7);
+    if (y >= 96 && y < height - 136 && (y + (alternate ? 8 : 0)) % 16 < 3) {
+      memset(row + 8, 0, (alternate ? 60 : 90) - (y / 16 % 3) * 8);
+    }
+    if (y >= height - 116 && y < height - 48) memset(row + (alternate ? 76 : 12), 0, 24);
+  }
+}
+
+static void runDifferentialRefreshTest() {
+  constexpr int16_t width = GxEPD2_576_GDEH0576T81::WIDTH;
+  constexpr int16_t height = GxEPD2_576_GDEH0576T81::HEIGHT;
+  constexpr size_t frameBytes = (width / 8) * height;
+  constexpr unsigned turns = 11;
+  // The SSD2677 differential path packs old and new pixels into the same RAM
+  // write. Use two deterministic images in PSRAM for this diagnostic only.
+  auto* first = static_cast<uint8_t*>(ps_malloc(2 * frameBytes));
+  if (!first) {
+    Serial.println("[DIFF] Unable to allocate test frames in PSRAM");
+    return;
+  }
+  auto* second = first + frameBytes;
+  makeRefreshFrame(first, false);
+  makeRefreshFrame(second, true);
+
+  auto& panel = display.epd2;
+  auto full = [&](const uint8_t* frame, const char* phase) {
+    beginEpdTransaction();
+    panel.hibernate();
+    const auto start = millis();
+    panel.writeImageForFullRefresh(frame, 0, 0, width, height);
+    panel.refresh(false);
+    panel.powerOff();
+    Serial.printf("[DIFF] %s full: %lu ms\n", phase, static_cast<unsigned long>(millis() - start));
+    selectDeviceNone();
+  };
+  Serial.println("[DIFF] Watch the border, old lines and solid patches. Leave buttons untouched.");
+  full(first, "Baseline");
+  delay(1300);
+  const uint8_t* previous = first;
+  unsigned sdFailures = 0;
+  for (unsigned turn = 1; turn <= turns; ++turn) {
+    const uint8_t* next = previous == first ? second : first;
+    if (state.sdMounted && !readNoiseSector()) ++sdFailures;
+    beginEpdTransaction();
+    const auto start = millis();
+    // Same panel-specific old/new API as GxEPD2's 920x680 example. Turn
+    // off the drive voltages, but don't hibernate between fast frames.
+    panel.drawNative(previous, next, 0, 0, width, height);
+    panel.powerOff();
+    selectDeviceNone();
+    Serial.printf("[DIFF] Turn %u/%u (page %c): %lu ms\n", turn, turns, next == first ? 'A' : 'B',
+                  static_cast<unsigned long>(millis() - start));
+    previous = next;
+    delay(1300);
+  }
+  Serial.println("[DIFF] Comparing the same page before and after a full cleanup refresh.");
+  delay(2500);
+  full(previous, "Cleanup");
+  panel.hibernate();
+  selectDeviceNone();
+  free(first);
+  if (state.sdMounted) Serial.printf("[DIFF] Shared SPI: %u/%u SD reads failed\n", sdFailures, turns);
+  for (auto& button : buttons) {
+    button.lastRaw = button.stable = digitalRead(button.gpio);
+    button.lastChangeMs = millis();
+  }
+  Serial.println("[DIFF] Done. Check the glass for ghosting/shift; send r for the dashboard.");
 }
 
 static void runSharedSpiStressTest() {
@@ -550,7 +731,7 @@ void setup() {
   }
 
   // Start shared SPI bus once
-  SPI.begin(SPI_SCK, SPI_MISO, SPI_MOSI);
+  SPI.begin(SPI_SCK, SPI_MISO, SPI_MOSI, SD_CS);
   Serial.printf("[SPI] SCK=D8(%u) MISO=D9(%u) MOSI=D10(%u) | EPD_CS=D11(%u) SD_CS=D15(%u)\n",
                 SPI_SCK, SPI_MISO, SPI_MOSI, EPD_CS, SD_CS);
 
@@ -564,27 +745,22 @@ void setup() {
   display.setRotation(0);
   selectDeviceNone();
 
-  // 3. Read battery ADC
-  state.batPinMv = readBatteryPinMv();
-  Serial.printf("[BAT] D16 (GPIO%u) = %lu mV (est Vbat ~%.2f V)\n",
-                BAT_ADC, static_cast<unsigned long>(state.batPinMv),
-                (state.batPinMv * 2.0f) / 1000.0f);
-
-  // 4. Verify SD STILL works after ePaper init
+  // 3. Verify SD STILL works after ePaper init
   bool postInitSdOk = sdReadWriteCheck(42);
   Serial.printf("[SHARED] Post-EPD-init SD R/W: %s\n", postInitSdOk ? "PASS" : "FAIL");
   state.sdRwOk = state.sdRwOk && postInitSdOk;
 
-  // 5. Run initial dashboard render
+  // 4. Run initial dashboard render
   state.spiStressPasses = postInitSdOk ? 1 : 0;
   state.spiStressTotal = 1;
   state.spiStressOk = postInitSdOk;
   drawDashboard("Boot diagnostic complete");
 
-  // 6. One final SD check after first full ePaper refresh
+  // 5. One final SD check after first full ePaper refresh
   bool postRenderSdOk = sdReadWriteCheck(99);
   Serial.printf("[SHARED] Post-EPD-refresh SD R/W: %s\n", postRenderSdOk ? "PASS" : "FAIL");
-  Serial.println("\nReady! Press B1..B6 or send Serial cmd: [r] dashboard [s] stress [p] pattern [c] white [b] black");
+  Serial.println("\nReady! Press B1..B6 or send: [r] dashboard [s] stress [p] pattern [f] differential "
+                 "[c] white [b] black [n] input noise");
 }
 
 void loop() {
@@ -612,7 +788,11 @@ void loop() {
     while (Serial.available()) {
       Serial.read();
     }
-    if (c == 'r' || c == 'R' || c == '\n' || c == '\r') {
+    if (c == 'n' || c == 'N') {
+      runInputNoiseTest();
+    } else if (c == 'f' || c == 'F') {
+      runDifferentialRefreshTest();
+    } else if (c == 'r' || c == 'R' || c == '\n' || c == '\r') {
       state.lastAction = "Serial: SD + Redraw";
       mountAndScanSd();
       drawDashboard();
