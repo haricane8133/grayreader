@@ -29,6 +29,16 @@ GrayReader uses black-and-white refreshes. Ordinary text page turns use a differ
 
 On the reader open **Browse Files**, highlight the book with B3/B4, and tap B2. In the book, B3/B4 turn pages by default. Try moving forward and back and sleeping and waking with a long B2 press.
 
+### Sleep-screen wallpapers
+
+The [wallpapers/](wallpapers/) folder contains 24 ready-to-use **680×920, 1-bit BMPs**.
+
+1. Power off the reader before removing its microSD card.
+2. Create a **`.sleep` folder at the card root** and copy the desired `wallpapers/*.bmp` files into it—not into `Books/`. Keep any existing wallpapers you want.
+3. Eject/reinsert the card, then select **Settings → Display → Sleep Screen → Wallpaper → Custom**. Use **Fit** sizing and put the reader to sleep.
+
+On macOS, **⌘⇧.** shows hidden folders such as `.sleep`. No firmware reflash is needed. See [previews and artwork notes](wallpapers/README.md); physical-panel appearance is not yet verified.
+
 ### Differential refresh bench test
 
 The GrayReader panel driver uses GxEPD2's `drawNative(previous, current, …)` from the panel-specific 920×680 example for the differential waveform. It compares two whole-screen frames; it does not update just a rectangle.
