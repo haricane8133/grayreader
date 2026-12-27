@@ -20,24 +20,26 @@ pio run -d firmware/CrossInk -e grayreader -t upload
 
 B1–B6 refer to the switches wired to XIAO D0–D5 in [wiring.md](wiring.md), not the labels printed on the button PCB. With the default mapping, CrossInk’s bottom hints correspond to B1, B2, B5, and B6. B3 and B4 are vertical navigation keys, not extra slots in that strip.
 
-GrayReader uses black-and-white refreshes. Ordinary text page turns use a differential waveform, with a full cleanup at the configured **Settings → Display → Refresh Frequency** interval. Start with **5 pages**; pick **1 page** to use full refresh for every text page. Menus, images, sleep screens and the first text page without a known baseline use the full waveform. The battery indicator is hidden because this build has no battery voltage divider or fuel gauge.
-
 ### Transfer and read a book
 
-- **microSD (simplest):** Power off the reader, copy a small DRM-free `.epub` or `.txt` to the card root or a `Books/` folder, eject the card, then reinsert it before booting.
+- **microSD (simplest):** Power off the reader, copy an `.epub` or `.txt` file to the SD card, eject the card, then reinsert it before booting.
 - **Wi-Fi (leave the card in):** On the reader select **Home → File Transfer → Join a Network** and join a 2.4 GHz network. Open the URL shown on the reader from a computer on that network. In **File Manager**, open the destination folder and drag in the book. Alternatively, select **Create Hotspot**, join `CrossPoint-Reader`, and open the displayed URL (typically `http://192.168.4.1/`). Exit File Transfer when done. GrayReader does not expose its microSD as a USB Drive.
 
-On the reader open **Browse Files**, highlight the book with B3/B4, and tap B2. In the book, B3/B4 turn pages by default. Try moving forward and back and sleeping and waking with a long B2 press.
-
+### Sleep-screen wallpapers
 ### Sleep-screen wallpapers
 
-The [wallpapers/](wallpapers/) folder contains 24 ready-to-use **680×920, 1-bit BMPs**.
+The [wallpapers folder](wallpapers/) contains 60 device-ready **680×920, 1-bit BMPs**. The six files ending in `-ink.bmp` are higher-contrast versions of the matching wallpapers.
 
 1. Power off the reader before removing its microSD card.
-2. Create a **`.sleep` folder at the card root** and copy the desired `wallpapers/*.bmp` files into it—not into `Books/`. Keep any existing wallpapers you want.
-3. Eject/reinsert the card, then select **Settings → Display → Sleep Screen → Wallpaper → Custom**. Use **Fit** sizing and put the reader to sleep.
+2. Copy the BMP files directly into `/.sleep/` at the card root. For example, use `/.sleep/26-coffee-in-bed.bmp`. CrossInk checks the visible `/sleep/` folder only if `/.sleep/` is absent. It does not search subfolders.
+3. Eject and reinsert the card. Select **Settings → Display → Sleep Screen → Wallpaper → Custom** and leave **Cover Mode** on **Fit**. A fresh card defaults to **Dark** because CrossInk stores the settings in `/.crosspoint/`.
+4. In **Browse Files**, hold B1 for one second to show hidden folders. Tap B2 to open `.sleep` and preview a BMP. Return home and hold B2 to test sleep.
 
-On macOS, **⌘⇧.** shows hidden folders such as `.sleep`. No firmware reflash is needed. See [previews and artwork notes](wallpapers/README.md); physical-panel appearance is not yet verified.
+CrossInk shuffles the images automatically in **Custom** mode unless a specific file is pinned. A previously selected sleep folder takes precedence over the default folders while it exists. With GrayReader’s default controls, holding B2 triggers sleep, so the default folder works without a long press on a folder.
+
+On macOS, **⌘⇧.** shows hidden folders such as `.sleep`. No firmware reflash is needed.
+
+The `*-qb-*` wallpapers feature seven drawings © Quentin Blake, from his [screen wallpapers](https://quentinblake.com/screen-wallpapers) and [colouring sheets](https://quentinblake.com/colouring-in). Third-party artwork remains subject to its original rights.
 
 ### Differential refresh bench test
 
