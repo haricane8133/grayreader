@@ -28,6 +28,10 @@ pio run -d firmware/CrossInk -e grayreader -t upload
 | B3 / B4 | Up / Down: move through menu items. |
 | B5 / B6 | Left / Right, or the action shown at the bottom of the screen. |
 
+We made the following changes to firmware
+* FreeInk SDK - https://github.com/Free-Ink/freeink-sdk/pull/327
+* CrossInk - https://github.com/uxjulia/CrossInk/compare/main...haricane8133:CrossInk:grayreader
+
 ### Transfer and read a book
 
 - **microSD (simplest):** Power off the reader, copy an `.epub` or `.txt` file to the SD card, eject the card, then reinsert it before booting.
