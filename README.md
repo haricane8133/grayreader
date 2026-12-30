@@ -9,6 +9,8 @@ Custom DIY e-reader hand soldered with a Seeed Studio XIAO ESP32-S3 Plus, Good D
 | [![GrayReader displaying a sailing ship sleep wallpaper](gallery/IMG_6276.jpeg)](gallery/IMG_6276.jpeg) | [![GrayReader displaying a book page](gallery/IMG_6280.jpeg)](gallery/IMG_6280.jpeg) |
 
 [View the full photo gallery](gallery/README.md)
+[Checkout a quick demo](https://www.youtube.com/watch?v=Eh0oTYjTuA0)
+[Hackster build guide](https://www.hackster.io/varahan/grayreader-homemade-eink-book-reader-9d3e7f)
 
 ## CrossInk firmware
 
@@ -43,3 +45,7 @@ The [wallpapers folder](wallpapers/) contains 60 device-ready **680×920, 1-bit 
 CrossInk shuffles the images automatically in **Custom** mode unless a specific file is pinned. A previously selected sleep folder takes precedence over the default folders while it exists. With GrayReader’s default controls, holding B2 triggers sleep, so the default folder works without a long press on a folder.
 
 On macOS, **⌘⇧.** shows hidden folders such as `.sleep`. No firmware reflash is needed.
+
+## License
+
+GrayReader’s original code and documentation are licensed under the [MIT License](LICENSE). The CrossInk firmware submodule retains its own license and copyright notices.
